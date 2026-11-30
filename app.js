@@ -28,6 +28,7 @@
       const state = {
         items: [],
         history: [],
+        activeDate: getTodayStr(),
         pendingConfirmAction: null,
         addBooksTargetId: null
       };
@@ -156,7 +157,7 @@
       // Storage
       function loadData() {
         let catalog = [];
-        let draft = {};
+        let draftObj = {};
         let history = [];
 
         try {
@@ -166,7 +167,7 @@
 
         try {
           const rawDraft = localStorage.getItem(KEY_DRAFT);
-          if (rawDraft) draft = JSON.parse(rawDraft);
+          if (rawDraft) draftObj = JSON.parse(rawDraft);
         } catch (e) {}
 
         try {
@@ -175,11 +176,39 @@
         } catch (e) {}
 
         state.history = Array.isArray(history) ? history : [];
+        const today = getTodayStr();
+        state.activeDate = today;
+
+        const draftDate = draftObj && draftObj._date ? draftObj._date : null;
+        const draftItems = (draftObj && draftObj.items) ? draftObj.items : (draftObj || {});
+        const latestHist = state.history.length > 0 ? state.history[0] : null;
+        const shouldAutoCarryOver = Boolean(
+          latestHist &&
+          latestHist.date &&
+          latestHist.date < today &&
+          draftDate !== today
+        );
 
         if (Array.isArray(catalog) && catalog.length > 0) {
           state.items = catalog.map((c) => {
-            const d = draft && draft[c.id] ? draft[c.id] : {};
             const perBook = c.perBook || getTicketsPerBook(c.price);
+            if (shouldAutoCarryOver) {
+              const match = latestHist.items.find((h) => h.id === c.id || h.name === c.name);
+              if (match) {
+                return {
+                  id: c.id,
+                  name: c.name,
+                  price: String(c.price),
+                  perBook,
+                  initBooks: String(match.remBooks !== undefined ? match.remBooks : 0),
+                  initTickets: String(match.remTickets !== undefined ? match.remTickets : 0),
+                  remBooks: '',
+                  remTickets: '',
+                  lockedMeta: true
+                };
+              }
+            }
+            const d = draftItems && draftItems[c.id] ? draftItems[c.id] : {};
             return {
               id: c.id,
               name: c.name,
@@ -192,6 +221,10 @@
               lockedMeta: true
             };
           });
+
+          if (shouldAutoCarryOver) {
+            saveDraft();
+          }
         } else {
           state.items = [
             {
@@ -206,6 +239,32 @@
               lockedMeta: false
             }
           ];
+        }
+      }
+
+      function checkNewDayRollover() {
+        const today = getTodayStr();
+        if (today === state.activeDate) return;
+        state.activeDate = today;
+        todayDateLabel.textContent = today;
+        const latestHist = state.history.length > 0 ? state.history[0] : null;
+        if (latestHist && latestHist.date && latestHist.date < today) {
+          let applied = 0;
+          state.items.forEach((it) => {
+            const match = latestHist.items.find((h) => h.id === it.id || h.name === it.name.trim());
+            if (match) {
+              it.initBooks = String(match.remBooks !== undefined ? match.remBooks : 0);
+              it.initTickets = String(match.remTickets !== undefined ? match.remTickets : 0);
+              it.remBooks = '';
+              it.remTickets = '';
+              applied++;
+            }
+          });
+          if (applied > 0) {
+            saveDraft();
+            renderRows();
+            showToast('已进入新的一天，自动沿用上次剩余库存');
+          }
         }
       }
 
@@ -225,9 +284,9 @@
       }
 
       function saveDraft() {
-        const draft = {};
+        const itemsMap = {};
         state.items.forEach((it) => {
-          draft[it.id] = {
+          itemsMap[it.id] = {
             initBooks: it.initBooks,
             initTickets: it.initTickets,
             remBooks: it.remBooks,
@@ -235,7 +294,10 @@
           };
         });
         try {
-          localStorage.setItem(KEY_DRAFT, JSON.stringify(draft));
+          localStorage.setItem(KEY_DRAFT, JSON.stringify({
+            _date: getTodayStr(),
+            items: itemsMap
+          }));
         } catch (e) {}
       }
 
@@ -393,13 +455,13 @@
                   <div class="flex items-center gap-1.5">
                     <div class="relative flex-1">
                       <input type="number" step="1" min="0" inputmode="numeric" data-field="remBooks" data-id="${item.id}" value="${escapeHtml(item.remBooks)}"
-                        placeholder="0"
+                        placeholder="待填"
                         class="w-full pl-2.5 pr-7 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums bg-white" />
                       <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">本</span>
                     </div>
                     <div class="relative flex-1">
                       <input type="number" step="1" min="0" inputmode="numeric" data-field="remTickets" data-id="${item.id}" value="${escapeHtml(item.remTickets)}"
-                        placeholder="0"
+                        placeholder="待填"
                         class="w-full pl-2.5 pr-7 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums bg-white" />
                       <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">张</span>
                     </div>
@@ -845,6 +907,12 @@
         closeConfirm();
         if (fn) fn();
       });
+
+      // Listen for day change if tab stays open overnight
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) checkNewDayRollover();
+      });
+      window.addEventListener('focus', checkNewDayRollover);
 
       // Init
       todayDateLabel.textContent = getTodayStr();
