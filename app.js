@@ -1,14 +1,35 @@
 (function () {
-      const KEY_CATALOG = 'lottery_shop_catalog_v1';
-      const KEY_DRAFT = 'lottery_shop_draft_v1';
-      const KEY_HISTORY = 'lottery_shop_history_v1';
+      const KEY_CATALOG = 'fc_ggl_catalog_v2';
+      const KEY_DRAFT = 'fc_ggl_draft_v2';
+      const KEY_HISTORY = 'fc_ggl_history_v2';
 
-      // State
+      // 福彩刮刮乐单张面值与每本张数对应关系
+      const DENOMINATION_PACK_MAP = {
+        '5': 100,
+        '10': 50,
+        '20': 25,
+        '30': 20,
+        '50': 20
+      };
+      const COMMON_PRICES = ['5', '10', '20', '30', '50'];
+
+      function getTicketsPerBook(priceStr) {
+        const key = String(Number(priceStr));
+        if (DENOMINATION_PACK_MAP[key]) {
+          return DENOMINATION_PACK_MAP[key];
+        }
+        const p = Number(priceStr);
+        if (Number.isFinite(p) && p > 0) {
+          return Math.max(1, Math.round(500 / p));
+        }
+        return 100;
+      }
+
       const state = {
-        // Each item: { id, name, price, initialStock, remainingStock, lockedMeta }
         items: [],
         history: [],
-        pendingConfirmAction: null
+        pendingConfirmAction: null,
+        addBooksTargetId: null
       };
 
       // DOM refs
@@ -28,6 +49,13 @@
       const historyEmpty = document.getElementById('historyEmpty');
       const historyCountBadge = document.getElementById('historyCountBadge');
       const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+
+      const addBooksModal = document.getElementById('addBooksModal');
+      const addBooksSubtitle = document.getElementById('addBooksSubtitle');
+      const addBooksInput = document.getElementById('addBooksInput');
+      const addBooksCancelBtn = document.getElementById('addBooksCancelBtn');
+      const addBooksConfirmBtn = document.getElementById('addBooksConfirmBtn');
+
       const confirmModal = document.getElementById('confirmModal');
       const confirmTitle = document.getElementById('confirmTitle');
       const confirmMessage = document.getElementById('confirmMessage');
@@ -49,7 +77,7 @@
       }
 
       function genId() {
-        return 'lot_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+        return 'ggl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
       }
 
       function getTodayStr() {
@@ -77,35 +105,55 @@
 
       function parsePriceToCents(priceStr) {
         const num = Number(priceStr);
-        if (!Number.isFinite(num) || num < 0) return 0;
+        if (!Number.isFinite(num) || num <= 0) return 0;
         return Math.round(num * 100);
       }
 
+      function parseNonNegInt(val) {
+        const s = String(val === undefined || val === null ? '' : val).trim();
+        if (s === '') return { empty: true, value: 0, valid: true };
+        const n = Number(s);
+        if (!Number.isInteger(n) || n < 0) return { empty: false, value: 0, valid: false };
+        return { empty: false, value: n, valid: true };
+      }
+
       function calcRow(item) {
-        const initRaw = String(item.initialStock).trim();
-        const remRaw = String(item.remainingStock).trim();
-        if (initRaw === '' || remRaw === '') {
-          return { ready: false, error: null, sold: 0, revenueCents: 0 };
+        const perBook = item.perBook || getTicketsPerBook(item.price);
+        const ib = parseNonNegInt(item.initBooks);
+        const it = parseNonNegInt(item.initTickets);
+        const rb = parseNonNegInt(item.remBooks);
+        const rt = parseNonNegInt(item.remTickets);
+
+        if (!ib.valid || !it.valid || !rb.valid || !rt.valid) {
+          return { ready: false, error: '本数和张数须为非负整数', initTotal: 0, remTotal: 0, sold: 0, revenueCents: 0 };
         }
-        const init = Number(initRaw);
-        const rem = Number(remRaw);
-        if (!Number.isInteger(init) || init < 0 || !Number.isInteger(rem) || rem < 0) {
-          return { ready: false, error: '库存须为非负整数', sold: 0, revenueCents: 0 };
+
+        const hasInit = !(ib.empty && it.empty);
+        const hasRem = !(rb.empty && rt.empty);
+        const initTotal = ib.value * perBook + it.value;
+        const remTotal = rb.value * perBook + rt.value;
+
+        if (!hasInit || !hasRem) {
+          return { ready: false, error: null, initTotal, remTotal, sold: 0, revenueCents: 0 };
         }
-        if (rem > init) {
-          return { ready: false, error: '剩余库存不能大于初始库存', sold: 0, revenueCents: 0 };
+
+        if (remTotal > initTotal) {
+          return { ready: false, error: '剩余总张数不能大于初始总张数', initTotal, remTotal, sold: 0, revenueCents: 0 };
         }
-        const sold = init - rem;
+
+        const sold = initTotal - remTotal;
         const priceCents = parsePriceToCents(item.price);
         return {
           ready: true,
           error: null,
+          initTotal,
+          remTotal,
           sold,
           revenueCents: sold * priceCents
         };
       }
 
-      // Storage helpers
+      // Storage
       function loadData() {
         let catalog = [];
         let draft = {};
@@ -129,27 +177,32 @@
         state.history = Array.isArray(history) ? history : [];
 
         if (Array.isArray(catalog) && catalog.length > 0) {
-          // Subsequent visit: load saved lottery names & prices!
           state.items = catalog.map((c) => {
             const d = draft && draft[c.id] ? draft[c.id] : {};
+            const perBook = c.perBook || getTicketsPerBook(c.price);
             return {
               id: c.id,
               name: c.name,
-              price: c.price,
-              initialStock: d.initialStock !== undefined ? d.initialStock : '',
-              remainingStock: d.remainingStock !== undefined ? d.remainingStock : '',
+              price: String(c.price),
+              perBook,
+              initBooks: d.initBooks !== undefined ? d.initBooks : '',
+              initTickets: d.initTickets !== undefined ? d.initTickets : '',
+              remBooks: d.remBooks !== undefined ? d.remBooks : '',
+              remTickets: d.remTickets !== undefined ? d.remTickets : '',
               lockedMeta: true
             };
           });
         } else {
-          // First visit: start with one blank editable row
           state.items = [
             {
               id: genId(),
               name: '',
-              price: '',
-              initialStock: '',
-              remainingStock: '',
+              price: '10',
+              perBook: 50,
+              initBooks: '',
+              initTickets: '',
+              remBooks: '',
+              remTickets: '',
               lockedMeta: false
             }
           ];
@@ -158,11 +211,12 @@
 
       function saveCatalog() {
         const validCatalog = state.items
-          .filter((it) => it.name.trim() !== '' && it.price !== '' && Number(it.price) >= 0)
+          .filter((it) => it.name.trim() !== '' && it.price !== '' && Number(it.price) > 0)
           .map((it) => ({
             id: it.id,
             name: it.name.trim(),
-            price: String(it.price)
+            price: String(it.price),
+            perBook: it.perBook || getTicketsPerBook(it.price)
           }));
         try {
           localStorage.setItem(KEY_CATALOG, JSON.stringify(validCatalog));
@@ -174,8 +228,10 @@
         const draft = {};
         state.items.forEach((it) => {
           draft[it.id] = {
-            initialStock: it.initialStock,
-            remainingStock: it.remainingStock
+            initBooks: it.initBooks,
+            initTickets: it.initTickets,
+            remBooks: it.remBooks,
+            remTickets: it.remTickets
           };
         });
         try {
@@ -199,12 +255,23 @@
             totalCents += res.revenueCents;
             totalSold += res.sold;
           }
-          // Update row-level display without full re-render to preserve input focus
+
           const rowEl = rowsContainer.querySelector(`[data-row-id="${it.id}"]`);
           if (rowEl) {
+            const initTotalEl = rowEl.querySelector('.row-init-total');
+            const remTotalEl = rowEl.querySelector('.row-rem-total');
             const soldEl = rowEl.querySelector('.row-sold');
             const revEl = rowEl.querySelector('.row-revenue');
             const errEl = rowEl.querySelector('.row-error');
+            const perBookBadge = rowEl.querySelector('.row-per-book');
+
+            if (perBookBadge) {
+              perBookBadge.textContent = `${it.perBook}张/本`;
+            }
+
+            if (initTotalEl) initTotalEl.textContent = `共 ${res.initTotal} 张`;
+            if (remTotalEl) remTotalEl.textContent = `共 ${res.remTotal} 张`;
+
             if (res.error) {
               soldEl.textContent = '--';
               revEl.textContent = '--';
@@ -212,7 +279,7 @@
               errEl.classList.remove('hidden');
             } else {
               errEl.classList.add('hidden');
-              soldEl.textContent = res.ready ? `${res.sold} 张` : '0 张';
+              soldEl.textContent = res.ready ? `售出 ${res.sold} 张` : '售出 0 张';
               revEl.textContent = `¥${formatMoney(res.revenueCents)}`;
             }
           }
@@ -232,7 +299,6 @@
           savedStatusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200/70';
         }
 
-        // Show carry-over button if we have at least one history entry
         if (state.history.length > 0 && savedCount > 0) {
           carryOverBtn.classList.remove('hidden');
         } else {
@@ -244,69 +310,113 @@
         rowsContainer.innerHTML = state.items.map((item) => {
           const res = calcRow(item);
           const metaReadonly = item.lockedMeta;
+          const isCommon = COMMON_PRICES.includes(String(Number(item.price)));
 
           return `
-            <div data-row-id="${item.id}" class="p-4 sm:px-6 sm:py-4 hover:bg-slate-50/50 transition-colors">
-              <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                <!-- Name -->
-                <div class="md:col-span-3">
-                  <label class="block md:hidden text-[11px] font-medium text-slate-500 mb-1">彩种名称</label>
+            <div data-row-id="${item.id}" class="p-4 sm:px-6 sm:py-4 hover:bg-slate-50/40 transition-colors">
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start lg:items-center">
+
+                <!-- Name & Denomination -->
+                <div class="lg:col-span-3">
                   ${metaReadonly ? `
-                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-100/80 border border-slate-200/70">
-                      <span class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(item.name)}</span>
-                      <button type="button" data-action="edit-meta" data-id="${item.id}" title="修改彩种名称或单价"
-                        class="shrink-0 text-[11px] font-medium text-indigo-600 hover:text-indigo-800">
+                    <div class="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-100/80 border border-slate-200/70">
+                      <div class="min-w-0">
+                        <div class="font-semibold text-sm text-slate-900 truncate">${escapeHtml(item.name)}</div>
+                        <div class="text-xs text-slate-500 tabular-nums mt-0.5">
+                          面值 ¥${escapeHtml(item.price)} · <span class="row-per-book font-medium text-slate-700">${item.perBook}张/本</span>
+                        </div>
+                      </div>
+                      <button type="button" data-action="edit-meta" data-id="${item.id}"
+                        class="shrink-0 text-xs font-medium text-indigo-600 hover:text-indigo-800 px-1.5 py-1">
                         修改
                       </button>
                     </div>
                   ` : `
-                    <input type="text" data-field="name" data-id="${item.id}" value="${escapeHtml(item.name)}"
-                      placeholder="如：顶呱刮 10元"
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none text-sm bg-white" />
-                  `}
-                </div>
-
-                <!-- Price -->
-                <div class="md:col-span-2">
-                  <label class="block md:hidden text-[11px] font-medium text-slate-500 mb-1">单价 (元)</label>
-                  ${metaReadonly ? `
-                    <div class="px-3 py-2 rounded-xl bg-slate-100/80 border border-slate-200/70 text-sm font-medium text-slate-700 tabular-nums">
-                      ¥${escapeHtml(item.price)}
+                    <div class="space-y-2">
+                      <input type="text" data-field="name" data-id="${item.id}" value="${escapeHtml(item.name)}"
+                        placeholder="彩种名称（如：喜相逢）"
+                        class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm bg-white" />
+                      <div class="flex items-center gap-1.5">
+                        <select data-field="priceSelect" data-id="${item.id}"
+                          class="flex-1 min-w-0 px-2 py-1.5 rounded-xl border border-slate-300 focus:border-rose-500 outline-none text-xs bg-white tabular-nums">
+                          ${COMMON_PRICES.map((p) => `<option value="${p}" ${String(Number(item.price)) === p ? 'selected' : ''}>${p}元</option>`).join('')}
+                          <option value="custom" ${!isCommon ? 'selected' : ''}>自定义</option>
+                        </select>
+                        ${!isCommon ? `
+                          <input type="number" step="0.01" min="0.01" data-field="price" data-id="${item.id}" value="${escapeHtml(item.price)}"
+                            placeholder="元"
+                            class="w-16 px-2 py-1.5 rounded-xl border border-slate-300 focus:border-rose-500 outline-none text-xs tabular-nums bg-white" />
+                        ` : ''}
+                        <div class="relative w-24 shrink-0">
+                          <input type="number" step="1" min="1" inputmode="numeric" data-field="perBook" data-id="${item.id}" value="${escapeHtml(item.perBook)}"
+                            class="w-full pl-2 pr-9 py-1.5 rounded-xl border border-slate-300 focus:border-rose-500 outline-none text-xs tabular-nums bg-white" />
+                          <span class="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400 pointer-events-none">张/本</span>
+                        </div>
+                      </div>
                     </div>
-                  ` : `
-                    <input type="number" step="0.01" min="0" data-field="price" data-id="${item.id}" value="${escapeHtml(item.price)}"
-                      placeholder="单价(元)"
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none text-sm tabular-nums bg-white" />
                   `}
                 </div>
 
-                <!-- Initial Stock & Remaining Stock -->
-                <div class="grid grid-cols-2 md:contents gap-2.5">
-                  <div class="md:col-span-2">
-                    <label class="block md:hidden text-[11px] font-medium text-slate-500 mb-1">今日初始库存</label>
-                    <input type="number" step="1" min="0" inputmode="numeric" data-field="initialStock" data-id="${item.id}" value="${escapeHtml(item.initialStock)}"
-                      placeholder="初始张数"
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none text-sm tabular-nums bg-white" />
+                <!-- Initial Stock (Books + Tickets + Quick Add) -->
+                <div class="lg:col-span-4">
+                  <div class="flex items-center justify-between mb-1 lg:hidden">
+                    <span class="text-xs font-medium text-slate-500">今日初始库存</span>
+                    <span class="row-init-total text-[11px] text-slate-400 tabular-nums">共 ${res.initTotal} 张</span>
                   </div>
-                  <div class="md:col-span-2">
-                    <label class="block md:hidden text-[11px] font-medium text-slate-500 mb-1">今日剩余库存</label>
-                    <input type="number" step="1" min="0" inputmode="numeric" data-field="remainingStock" data-id="${item.id}" value="${escapeHtml(item.remainingStock)}"
-                      placeholder="剩余张数"
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 outline-none text-sm tabular-nums bg-white" />
+                  <div class="flex items-center gap-1.5">
+                    <div class="relative flex-1">
+                      <input type="number" step="1" min="0" inputmode="numeric" data-field="initBooks" data-id="${item.id}" value="${escapeHtml(item.initBooks)}"
+                        placeholder="0"
+                        class="w-full pl-2.5 pr-7 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums bg-white" />
+                      <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">本</span>
+                    </div>
+                    <div class="relative flex-1">
+                      <input type="number" step="1" min="0" inputmode="numeric" data-field="initTickets" data-id="${item.id}" value="${escapeHtml(item.initTickets)}"
+                        placeholder="0"
+                        class="w-full pl-2.5 pr-7 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums bg-white" />
+                      <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">张</span>
+                    </div>
+                    <button type="button" data-action="open-add-books" data-id="${item.id}" title="增加本数"
+                      class="shrink-0 px-2.5 py-2 rounded-xl text-xs font-medium bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/70 transition-colors">
+                      +本
+                    </button>
                   </div>
+                  <div class="hidden lg:block row-init-total text-[11px] text-slate-400 tabular-nums mt-1">共 ${res.initTotal} 张</div>
+                </div>
+
+                <!-- Remaining Stock (Books + Tickets) -->
+                <div class="lg:col-span-3">
+                  <div class="flex items-center justify-between mb-1 lg:hidden">
+                    <span class="text-xs font-medium text-slate-500">今日剩余库存</span>
+                    <span class="row-rem-total text-[11px] text-slate-400 tabular-nums">共 ${res.remTotal} 张</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <div class="relative flex-1">
+                      <input type="number" step="1" min="0" inputmode="numeric" data-field="remBooks" data-id="${item.id}" value="${escapeHtml(item.remBooks)}"
+                        placeholder="0"
+                        class="w-full pl-2.5 pr-7 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums bg-white" />
+                      <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">本</span>
+                    </div>
+                    <div class="relative flex-1">
+                      <input type="number" step="1" min="0" inputmode="numeric" data-field="remTickets" data-id="${item.id}" value="${escapeHtml(item.remTickets)}"
+                        placeholder="0"
+                        class="w-full pl-2.5 pr-7 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums bg-white" />
+                      <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">张</span>
+                    </div>
+                  </div>
+                  <div class="hidden lg:block row-rem-total text-[11px] text-slate-400 tabular-nums mt-1">共 ${res.remTotal} 张</div>
                 </div>
 
                 <!-- Sold & Revenue & Actions -->
-                <div class="md:col-span-3 flex items-center justify-between md:grid md:grid-cols-3 gap-2 pt-1 md:pt-0 border-t md:border-t-0 border-slate-100">
-                  <div class="md:col-span-1 text-left md:text-right">
-                    <span class="md:hidden text-xs text-slate-400 mr-1">售出</span>
-                    <span class="row-sold text-sm font-medium text-slate-600 tabular-nums">${res.ready ? `${res.sold} 张` : '0 张'}</span>
+                <div class="lg:col-span-2 flex items-center justify-between lg:flex-col lg:items-end gap-1.5 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+                  <div class="flex items-center gap-2 lg:flex-col lg:items-end lg:gap-0.5">
+                    <span class="row-sold text-xs font-medium text-slate-500 tabular-nums">${res.ready ? `售出 ${res.sold} 张` : '售出 0 张'}</span>
+                    <span class="row-revenue text-base font-bold text-rose-600 tabular-nums">¥${formatMoney(res.revenueCents)}</span>
                   </div>
-                  <div class="md:col-span-2 flex items-center justify-end gap-2.5">
-                    <span class="row-revenue text-base font-bold text-emerald-700 tabular-nums">¥${formatMoney(res.revenueCents)}</span>
+                  <div class="flex items-center gap-1.5">
                     ${!metaReadonly ? `
-                      <button type="button" data-action="lock-meta" data-id="${item.id}" title="保存此彩种"
-                        class="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70">
+                      <button type="button" data-action="lock-meta" data-id="${item.id}"
+                        class="px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70">
                         记住
                       </button>
                     ` : ''}
@@ -320,6 +430,7 @@
                     </button>
                   </div>
                 </div>
+
               </div>
               <p class="row-error ${res.error ? '' : 'hidden'} text-xs text-rose-600 mt-2 font-medium">${res.error || ''}</p>
             </div>
@@ -344,20 +455,27 @@
         historyList.classList.remove('hidden');
 
         historyList.innerHTML = state.history.map((rec, idx) => {
-          const detailText = rec.items.map((it) => `${it.name}(售${it.sold}张 ¥${formatMoney(it.revenueCents)})`).join('、');
+          const itemsHtml = rec.items.map((it) => `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100/90 text-xs text-slate-700 tabular-nums">
+              <span class="font-medium text-slate-800">${escapeHtml(it.name)}</span>
+              <span class="text-slate-400">·</span>
+              <span>${it.sold} 张</span>
+            </span>
+          `).join('');
           return `
-            <div class="px-4 sm:px-6 py-3.5 hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <span class="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 tabular-nums">${escapeHtml(rec.date)}</span>
+            <div class="px-4 sm:px-6 py-4 hover:bg-slate-50/70 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0 space-y-2.5">
+                <div class="flex items-center gap-2.5">
+                  <span class="text-xs font-semibold px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 tabular-nums">${escapeHtml(rec.date)}</span>
                   <span class="text-xs text-slate-400 tabular-nums">${escapeHtml(rec.time || '')}</span>
-                  <span class="text-xs text-slate-500 tabular-nums">共售 ${rec.totalSold} 张</span>
                 </div>
-                <p class="text-xs text-slate-500 mt-1 truncate" title="${escapeHtml(detailText)}">${escapeHtml(detailText)}</p>
+                <div class="flex flex-wrap gap-2">
+                  ${itemsHtml}
+                </div>
               </div>
-              <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                <span class="text-base font-bold text-emerald-700 tabular-nums">¥${formatMoney(rec.totalCents)}</span>
-                <button type="button" data-delete-history="${idx}" class="text-xs text-slate-400 hover:text-rose-600 transition-colors">
+              <div class="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-1 sm:pt-0">
+                <span class="text-base font-bold text-rose-600 tabular-nums">¥${formatMoney(rec.totalCents)}</span>
+                <button type="button" data-delete-history="${idx}" class="text-xs text-slate-400 hover:text-rose-600 transition-colors px-1 py-0.5">
                   删除
                 </button>
               </div>
@@ -380,7 +498,31 @@
         state.pendingConfirmAction = null;
       }
 
-      // Event delegation for row inputs
+      function openAddBooksModal(item) {
+        state.addBooksTargetId = item.id;
+        addBooksSubtitle.textContent = `${item.name || '未命名彩种'}（${item.perBook}张/本）`;
+        addBooksInput.value = '1';
+        addBooksModal.classList.remove('hidden');
+        addBooksModal.classList.add('flex');
+        addBooksInput.focus();
+      }
+
+      function closeAddBooksModal() {
+        addBooksModal.classList.add('hidden');
+        addBooksModal.classList.remove('flex');
+        state.addBooksTargetId = null;
+      }
+
+      function addBooksToItem(item, deltaBooks) {
+        const current = parseNonNegInt(item.initBooks);
+        const base = current.valid ? current.value : 0;
+        item.initBooks = String(base + deltaBooks);
+        saveDraft();
+        renderRows();
+        showToast(`初始库存已增加 ${deltaBooks} 本`);
+      }
+
+      // Row input events
       rowsContainer.addEventListener('input', (e) => {
         const input = e.target.closest('input[data-field]');
         if (!input) return;
@@ -389,14 +531,39 @@
         const item = state.items.find((it) => it.id === id);
         if (!item) return;
 
-        item[field] = input.value;
-        if (field === 'initialStock' || field === 'remainingStock') {
+        if (field === 'perBook') {
+          const n = Number(input.value);
+          item.perBook = (Number.isInteger(n) && n > 0) ? n : 1;
+        } else {
+          item[field] = input.value;
+          if (field === 'price') {
+            item.perBook = getTicketsPerBook(input.value);
+          }
+        }
+        if (['initBooks', 'initTickets', 'remBooks', 'remTickets'].includes(field)) {
           saveDraft();
         }
         updateSummary();
       });
 
-      // Event delegation for row buttons
+      rowsContainer.addEventListener('change', (e) => {
+        const select = e.target.closest('select[data-field="priceSelect"]');
+        if (!select) return;
+        const id = select.dataset.id;
+        const item = state.items.find((it) => it.id === id);
+        if (!item) return;
+
+        if (select.value === 'custom') {
+          item.price = '';
+          item.perBook = 100;
+        } else {
+          item.price = select.value;
+          item.perBook = getTicketsPerBook(select.value);
+        }
+        renderRows();
+      });
+
+      // Row button events
       rowsContainer.addEventListener('click', (e) => {
         const btn = e.target.closest('button[data-action]');
         if (!btn) return;
@@ -410,15 +577,19 @@
           item.lockedMeta = false;
           renderRows();
         } else if (action === 'lock-meta') {
-          if (item.name.trim() === '' || item.price === '' || Number(item.price) < 0) {
-            showToast('请先填写有效的彩种名称和单价');
+          if (item.name.trim() === '' || item.price === '' || Number(item.price) <= 0) {
+            showToast('请先填写彩种名称和有效面值');
             return;
           }
           item.name = item.name.trim();
+          const pb = Number(item.perBook);
+          item.perBook = (Number.isInteger(pb) && pb > 0) ? pb : getTicketsPerBook(item.price);
           item.lockedMeta = true;
           saveCatalog();
           renderRows();
           showToast(`已记住「${item.name}」`);
+        } else if (action === 'open-add-books') {
+          openAddBooksModal(item);
         } else if (action === 'delete-row') {
           const doDelete = () => {
             state.items.splice(idx, 1);
@@ -426,9 +597,12 @@
               state.items.push({
                 id: genId(),
                 name: '',
-                price: '',
-                initialStock: '',
-                remainingStock: '',
+                price: '10',
+                perBook: 50,
+                initBooks: '',
+                initTickets: '',
+                remBooks: '',
+                remTickets: '',
                 lockedMeta: false
               });
             }
@@ -438,60 +612,67 @@
             showToast('已删除该彩种');
           };
           if (item.lockedMeta && item.name.trim() !== '') {
-            openConfirm('删除已记忆彩种', `确定要删除「${item.name}」吗？删除后下次打开不再自动显示该彩种。`, doDelete);
+            openConfirm('删除已记忆彩种', `确定要删除「${item.name}」吗？`, doDelete);
           } else {
             doDelete();
           }
         }
       });
 
-      // Add new row
+      // Add new lottery row
       addRowBtn.addEventListener('click', () => {
         state.items.push({
           id: genId(),
           name: '',
-          price: '',
-          initialStock: '',
-          remainingStock: '',
+          price: '10',
+          perBook: 50,
+          initBooks: '',
+          initTickets: '',
+          remBooks: '',
+          remTickets: '',
           lockedMeta: false
         });
         renderRows();
       });
 
-      // Reset stock inputs only
+      // Reset stock inputs
       resetStockBtn.addEventListener('click', () => {
         state.items.forEach((it) => {
-          it.initialStock = '';
-          it.remainingStock = '';
+          it.initBooks = '';
+          it.initTickets = '';
+          it.remBooks = '';
+          it.remTickets = '';
         });
         saveDraft();
         renderRows();
-        showToast('已清空今日库存输入，彩种与单价已保留');
+        showToast('已清空库存输入');
       });
 
-      // Carry over last settlement's remaining stock as today's initial stock
+      // Carry over last remaining stock (books + tickets)
       carryOverBtn.addEventListener('click', () => {
         if (state.history.length === 0) return;
         const latest = state.history[0];
         let applied = 0;
         state.items.forEach((it) => {
           const match = latest.items.find((h) => h.id === it.id || h.name === it.name.trim());
-          if (match && match.remainingStock !== undefined) {
-            it.initialStock = String(match.remainingStock);
-            it.remainingStock = '';
+          if (match) {
+            it.initBooks = String(match.remBooks !== undefined ? match.remBooks : 0);
+            it.initTickets = String(match.remTickets !== undefined ? match.remTickets : 0);
+            it.remBooks = '';
+            it.remTickets = '';
             applied++;
           }
         });
         if (applied > 0) {
           saveDraft();
           renderRows();
-          showToast(`已将上次剩余库存填入 ${applied} 个彩种的初始库存`);
+          showToast(`已沿用上次剩余库存（${applied} 个彩种）`);
         } else {
           showToast('没有匹配到上次的彩种库存');
         }
       });
 
-      // Save catalog & record today's settlement
+      // Save catalog & settlement
       saveSettlementBtn.addEventListener('click', () => {
         const settledItems = [];
         let totalCents = 0;
@@ -500,9 +681,11 @@
 
         state.items.forEach((it) => {
           const hasName = it.name.trim() !== '';
-          const hasPrice = it.price !== '' && Number(it.price) >= 0;
+          const hasPrice = it.price !== '' && Number(it.price) > 0;
           if (hasName && hasPrice) {
             it.name = it.name.trim();
+            const pb = Number(it.perBook);
+            it.perBook = (Number.isInteger(pb) && pb > 0) ? pb : getTicketsPerBook(it.price);
             it.lockedMeta = true;
           }
 
@@ -510,14 +693,21 @@
           if (res.error) {
             hasError = true;
           } else if (res.ready && hasName && hasPrice) {
+            const rb = parseNonNegInt(it.remBooks);
+            const rt = parseNonNegInt(it.remTickets);
+            const ib = parseNonNegInt(it.initBooks);
+            const itk = parseNonNegInt(it.initTickets);
             totalCents += res.revenueCents;
             totalSold += res.sold;
             settledItems.push({
               id: it.id,
               name: it.name,
               price: it.price,
-              initialStock: Number(it.initialStock),
-              remainingStock: Number(it.remainingStock),
+              perBook: it.perBook,
+              initBooks: ib.value,
+              initTickets: itk.value,
+              remBooks: rb.value,
+              remTickets: rt.value,
               sold: res.sold,
               revenueCents: res.revenueCents
             });
@@ -525,19 +715,19 @@
         });
 
         if (hasError) {
-          showToast('请先修正标红的库存输入错误');
+          showToast('请先修正标红的库存错误');
           return;
         }
 
         const savedCount = saveCatalog();
         if (savedCount === 0) {
-          showToast('请至少填写一个彩种名称和单价');
+          showToast('请至少填写一个彩种名称和面值');
           return;
         }
 
         if (settledItems.length === 0) {
           renderRows();
-          showToast('已保存彩种与单价！填写初始和剩余库存后可记录今日营业额');
+          showToast('已保存彩种与面值');
           return;
         }
 
@@ -554,12 +744,12 @@
         saveDraft();
         renderRows();
         renderHistory();
-        showToast(`已保存彩种，并记录今日营业额 ¥${formatMoney(totalCents)}`);
+        showToast(`已保存并记录今日营业额 ¥${formatMoney(totalCents)}`);
       });
 
-      // Copy summary text
+      // Copy summary
       copySummaryBtn.addEventListener('click', () => {
-        const lines = [`【彩票店营业额汇总】${getTodayStr()}`];
+        const lines = [`【福彩刮刮乐营业额】${getTodayStr()}`];
         let totalCents = 0;
         let totalSold = 0;
 
@@ -568,7 +758,11 @@
           if (res.ready && it.name.trim() !== '') {
             totalCents += res.revenueCents;
             totalSold += res.sold;
-            lines.push(`- ${it.name.trim()}（¥${it.price}）：初始 ${it.initialStock} / 剩余 ${it.remainingStock} / 售出 ${res.sold} 张 = ¥${formatMoney(res.revenueCents)}`);
+            const ib = parseNonNegInt(it.initBooks).value;
+            const itk = parseNonNegInt(it.initTickets).value;
+            const rb = parseNonNegInt(it.remBooks).value;
+            const rt = parseNonNegInt(it.remTickets).value;
+            lines.push(`- ${it.name.trim()}（¥${it.price}）：初始 ${ib}本${itk}张 / 剩余 ${rb}本${rt}张 / 售出 ${res.sold}张 = ¥${formatMoney(res.revenueCents)}`);
           }
         });
 
@@ -604,6 +798,25 @@
         document.body.removeChild(ta);
       }
 
+      // Add books modal handlers
+      document.querySelectorAll('[data-quick-books]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          addBooksInput.value = btn.dataset.quickBooks;
+        });
+      });
+
+      addBooksCancelBtn.addEventListener('click', closeAddBooksModal);
+      addBooksConfirmBtn.addEventListener('click', () => {
+        const item = state.items.find((it) => it.id === state.addBooksTargetId);
+        const delta = Number(addBooksInput.value);
+        if (!item || !Number.isInteger(delta) || delta <= 0) {
+          showToast('请输入大于 0 的整数本数');
+          return;
+        }
+        closeAddBooksModal();
+        addBooksToItem(item, delta);
+      });
+
       // History delete & clear
       historyList.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-delete-history]');
@@ -617,7 +830,7 @@
       });
 
       clearHistoryBtn.addEventListener('click', () => {
-        openConfirm('清空历史记录', '确定要清空所有历史营业额记录吗？（已记忆的彩种名称和单价不会受影响）', () => {
+        openConfirm('清空历史记录', '确定要清空所有历史营业额记录吗？', () => {
           state.history = [];
           saveHistory();
           renderHistory();

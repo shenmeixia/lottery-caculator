@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>彩票店营业额计算器</title>
+  <title>福彩刮刮乐营业额计算器</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,19 +14,17 @@
 
   <!-- Top Header -->
   <header class="bg-white border-b border-slate-200/80 sticky top-0 z-30">
-    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm font-bold text-lg select-none" aria-hidden="true">
-          ¥
+        <div class="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-sm font-bold text-lg select-none" aria-hidden="true">
+          福
         </div>
-        <div>
-          <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">彩票店营业额计算器</h1>
-        </div>
+        <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">福彩刮刮乐营业额计算器</h1>
       </div>
 
       <div class="flex items-center gap-2">
-        <span id="savedStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+        <span id="savedStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200/70">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
           <span id="savedStatusText">待添加彩种</span>
         </span>
         <button id="copySummaryBtn" type="button"
@@ -37,30 +35,24 @@
     </div>
   </header>
 
-  <main class="max-w-5xl mx-auto px-4 sm:px-6 mt-5 space-y-5">
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 mt-5 space-y-5">
 
     <!-- KPI Summary Row -->
     <section class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-      <div class="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 sm:p-5 shadow-sm">
-        <div class="text-xs font-medium text-emerald-100 flex items-center justify-between">
+      <div class="bg-gradient-to-br from-rose-600 to-red-700 text-white rounded-2xl p-4 sm:p-5 shadow-sm">
+        <div class="text-xs font-medium text-rose-100 flex items-center justify-between">
           <span>今日总营业额</span>
           <span id="todayDateLabel" class="opacity-90 tabular-nums"></span>
         </div>
         <div class="mt-2 text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
           ¥<span id="totalRevenueDisplay">0.00</span>
         </div>
-        <div class="mt-1.5 text-xs text-emerald-100/90 tabular-nums">
-          实时根据下方库存计算
-        </div>
       </div>
 
       <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-xs">
-        <div class="text-xs font-medium text-slate-500">今日总售出张数</div>
+        <div class="text-xs font-medium text-slate-500">今日总售出</div>
         <div class="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
           <span id="totalSoldDisplay">0</span> <span class="text-sm font-medium text-slate-500">张</span>
-        </div>
-        <div class="mt-1.5 text-xs text-slate-400">
-          公式：初始库存 − 剩余库存
         </div>
       </div>
 
@@ -68,9 +60,6 @@
         <div class="text-xs font-medium text-slate-500">已记忆彩种</div>
         <div class="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
           <span id="savedCountDisplay">0</span> <span class="text-sm font-medium text-slate-500">种</span>
-        </div>
-        <div class="mt-1.5 text-xs text-slate-400">
-          名称与单价自动保存在本地浏览器
         </div>
       </div>
     </section>
@@ -98,13 +87,11 @@
       </div>
 
       <!-- Desktop Table Header -->
-      <div class="hidden md:grid md:grid-cols-12 gap-3 px-6 py-2.5 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-500">
-        <div class="col-span-3">彩种名称</div>
-        <div class="col-span-2">单价 (元)</div>
-        <div class="col-span-2">今日初始库存</div>
-        <div class="col-span-2">今日剩余库存</div>
-        <div class="col-span-1 text-right">售出</div>
-        <div class="col-span-2 text-right">营业额 / 操作</div>
+      <div class="hidden lg:grid lg:grid-cols-12 gap-3 px-6 py-2.5 bg-slate-50 border-b border-slate-100 text-xs font-semibold text-slate-500">
+        <div class="col-span-3">彩种名称 / 面值</div>
+        <div class="col-span-4">今日初始库存（本 / 张）</div>
+        <div class="col-span-3">今日剩余库存（本 / 张）</div>
+        <div class="col-span-2 text-right">售出 / 营业额</div>
       </div>
 
       <!-- Rows Container -->
@@ -115,7 +102,7 @@
       <!-- Bottom Action Bar -->
       <div class="px-4 sm:px-6 py-4 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end">
         <button id="saveSettlementBtn" type="button"
-          class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold shadow-sm transition-colors">
+          class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-sm font-semibold shadow-sm transition-colors">
           保存彩种并记录今日营业额
         </button>
       </div>
@@ -134,7 +121,7 @@
         </button>
       </div>
 
-      <div id="historyList" class="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+      <div id="historyList" class="divide-y divide-slate-100 max-h-96 overflow-y-auto">
         <!-- Rendered dynamically -->
       </div>
 
@@ -145,7 +132,36 @@
 
   </main>
 
-  <!-- Confirm Modal (replaces browser confirm()) -->
+  <!-- Add Books Modal -->
+  <div id="addBooksModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4" role="dialog" aria-modal="true" aria-labelledby="addBooksTitle">
+    <div class="bg-white rounded-2xl max-w-xs w-full p-5 shadow-xl border border-slate-200">
+      <h3 id="addBooksTitle" class="text-base font-semibold text-slate-900">增加初始库存本数</h3>
+      <p id="addBooksSubtitle" class="text-xs text-slate-500 mt-1"></p>
+      <div class="mt-4">
+        <label for="addBooksInput" class="block text-xs font-medium text-slate-600 mb-1.5">新增本数</label>
+        <div class="flex items-center gap-2">
+          <input id="addBooksInput" type="number" min="1" step="1" inputmode="numeric" value="1"
+            class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 outline-none text-sm tabular-nums" />
+          <span class="text-sm text-slate-600 shrink-0">本</span>
+        </div>
+        <div class="mt-2.5 flex gap-1.5">
+          <button type="button" data-quick-books="1" class="flex-1 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700">+1本</button>
+          <button type="button" data-quick-books="2" class="flex-1 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700">+2本</button>
+          <button type="button" data-quick-books="5" class="flex-1 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700">+5本</button>
+        </div>
+      </div>
+      <div class="mt-5 flex items-center justify-end gap-2">
+        <button id="addBooksCancelBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700">
+          取消
+        </button>
+        <button id="addBooksConfirmBtn" type="button" class="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white">
+          确认增加
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
   <div id="confirmModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
     <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl border border-slate-200">
       <h3 id="confirmTitle" class="text-base font-semibold text-slate-900">确认操作</h3>
